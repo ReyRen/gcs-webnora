@@ -21,6 +21,7 @@ test('refreshed membership names replace a remembered name without changing the 
     '@/stores/organization': { useOrganizationStore: () => ({ clearState() {} }) },
     '@/stores/sequencedRefresh': { createSequencedRefresh: () => ({ refresh: async () => false, share: async () => false }) },
     '@/utils/authRefresh': { invalidateAuthRefresh() {} },
+    '@/utils/security': { clearProtectedFileCache() {} },
   })
   const auth = useAuthStore()
   auth.setSelectedTenant(9, "renyuan-fff22cde's Workspace")

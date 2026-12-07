@@ -141,5 +141,5 @@ onUnmounted(() => {
 
 <style scoped>
 .platform-sso { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; color: #334155; background: #f8fafc; }
-button { padding: 8px 24px; cursor: pointer; border: 1px solid #cbd5e1; border-radius: 6px; background: white; }
+button { padding: 8px 24px; cursor: pointer; border: 1px solid #cbd5e1; border-radius: var(--app-radius-sm); background: white; }
 </style>
