@@ -1,0 +1,10 @@
+[Unit]
+Description=Verify and copy the latest Webnora Redis snapshot to JuiceFS
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/gcs-webnora-redis-snapshot
+TimeoutStartSec=2min
+UMask=0077
+NoNewPrivileges=yes
