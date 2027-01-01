@@ -61,6 +61,7 @@ func newSecretsTestEnv(t *testing.T) *secretsTestEnv {
 		nil, repository.NewSessionRepository(db), nil, nil, nil, nil, nil, nil,
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
 		service.HostSandboxManager{}, nil, nil, nil, nil, nil,
+		nil, // audit log service
 	)}
 	h.SetSessionSecrets(secrets)
 

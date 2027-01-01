@@ -91,6 +91,7 @@ func newAgentFailureService() interfaces.SessionService {
 		&config.Config{}, nil, nil, agentFailureKBs{}, nil, nil, agentFailureModels{},
 		nil, nil, nil, nil, agentFailureWebProviders{}, nil, nil, nil, nil,
 		nil, nil, service.HostSandboxManager{}, nil, nil, nil, nil, nil,
+		nil, // audit log service
 	)
 }
 
