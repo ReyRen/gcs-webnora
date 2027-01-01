@@ -63,7 +63,11 @@ type (
 )
 
 func (agentFailureModels) GetModelByID(context.Context, string) (*types.Model, error) {
-	return &types.Model{ID: "chat", Type: types.ModelTypeKnowledgeQA}, nil
+	return &types.Model{ID: "chat", Type: types.ModelTypeKnowledgeQA, Status: types.ModelStatusActive}, nil
+}
+
+func (m agentFailureModels) GetUsableModel(ctx context.Context, id string) (*types.Model, error) {
+	return m.GetModelByID(ctx, id)
 }
 
 func (agentFailureModels) GetChatModel(context.Context, string) (chat.Chat, error) {
