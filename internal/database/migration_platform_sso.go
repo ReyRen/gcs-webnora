@@ -43,7 +43,7 @@ func reconcilePlatformSSO(dsn string, sqliteDB *sql.DB, m *migrate.Migrate) erro
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer func() { _ = db.Close() }()
 	}
 	tx, err := db.Begin()
 	if err != nil {

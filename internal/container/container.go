@@ -1120,7 +1120,7 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		dbPath = database.ResolveSQLiteStartupPath(dbPath)
 		if fsPath := database.SQLiteFilePathForMkdir(dbPath); fsPath != "" {
 			if dir := filepath.Dir(fsPath); dir != "." && dir != "" {
-				if mkErr := os.MkdirAll(dir, 0o755); mkErr != nil {
+				if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
 					return nil, fmt.Errorf("failed to create SQLite data directory %s: %w", dir, mkErr)
 				}
 			}

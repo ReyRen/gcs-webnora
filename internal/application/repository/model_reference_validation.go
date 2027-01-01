@@ -286,7 +286,9 @@ func authorizeNewModelReferences(tx *gorm.DB, previous, next []string, cfg *conf
 		}
 	}
 	for _, model := range models {
-		allowed := model.IsBuiltin || scopedKey && model.TenantID == caller.TenantID || !scopedKey && access.IsCrossTenantSuperuserUser(&user, cfg)
+		allowed := model.IsBuiltin ||
+			(scopedKey && model.TenantID == caller.TenantID) ||
+			(!scopedKey && access.IsCrossTenantSuperuserUser(&user, cfg))
 		for _, member := range memberships {
 			if member.TenantID == model.TenantID && member.Role.IsValid() {
 				allowed = true

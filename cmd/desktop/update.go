@@ -235,12 +235,14 @@ del "%~f0"
 		}
 		bundle := filepath.Dir(filepath.Dir(filepath.Dir(executable)))
 		if filepath.Base(bundle) != "WeKnora Lite.app" {
-			cmd = exec.Command("/usr/bin/open", savePath)
+			cmd = exec.Command("/usr/bin/open", "./update.dmg")
+			cmd.Dir = dir
 			break
 		}
 		// Keep paths out of the script. If the installed application is
 		// read-only, let Finder handle installation instead of elevating.
 		const script = `set -eu
+set -- "$PWD" "$PWD/update.dmg" "$WK_BUNDLE"
 sleep 2
 mount="$1/mount"
 mkdir "$mount"
@@ -261,9 +263,12 @@ fi
 /bin/rm -rf "$stage"
 /usr/bin/open "$3"
 `
-		cmd = exec.Command("/bin/bash", "-c", script, "--", dir, savePath, bundle)
+		cmd = exec.Command("/bin/bash", "-c", script)
+		cmd.Dir = dir
+		cmd.Env = append(cmd.Environ(), "WK_BUNDLE="+bundle)
 	default:
-		cmd = exec.Command("xdg-open", savePath)
+		cmd = exec.Command("xdg-open", "./update.tar.gz")
+		cmd.Dir = dir
 	}
 	if err := cmd.Start(); err != nil {
 		logger.Warnf(ctx, "Failed to start update: %v", err)

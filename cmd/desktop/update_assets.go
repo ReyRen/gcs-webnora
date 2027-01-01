@@ -88,7 +88,13 @@ func (u *desktopUpdate) save(body io.Reader) (string, error) {
 		return "", err
 	}
 	path := filepath.Join(dir, u.localName)
-	out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return "", err
+	}
+	out, err := root.OpenFile(u.localName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	_ = root.Close()
 	if err == nil {
 		hash := sha256.New()
 		var n int64
@@ -111,11 +117,14 @@ func (u *desktopUpdate) save(body io.Reader) (string, error) {
 // The confirmation dialog can stay open indefinitely. Check the file again
 // immediately before handing it to the platform installer.
 func (u *desktopUpdate) verified(path string) bool {
+	if filepath.Base(path) != u.localName {
+		return false
+	}
 	info, err := os.Lstat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > maxUpdateBytes {
 		return false
 	}
-	f, err := os.Open(path)
+	f, err := os.OpenInRoot(filepath.Dir(path), u.localName)
 	if err != nil {
 		return false
 	}

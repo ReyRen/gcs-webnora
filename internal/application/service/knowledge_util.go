@@ -165,7 +165,7 @@ func uploadedFileMatchesHash(k *types.Knowledge, content []byte) bool {
 	if k.Type != "file" || k.FileHash == "" {
 		return true
 	}
-	sum := md5.Sum(content)
+	sum := md5.Sum(content) // #nosec G401 -- Match the existing file_hash deduplication format, never authentication.
 	return strings.EqualFold(k.FileHash, hex.EncodeToString(sum[:]))
 }
 

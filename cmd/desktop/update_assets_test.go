@@ -64,6 +64,9 @@ func TestDesktopUpdateAuthenticatesBeforeInstall(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(path)) })
 	require.True(t, update.verified(path))
+	other := filepath.Join(filepath.Dir(path), "other.dmg")
+	require.NoError(t, os.WriteFile(other, []byte("fixture"), 0o600))
+	require.False(t, update.verified(other))
 	require.NoError(t, os.WriteFile(path, []byte("changed"), 0o600))
 	require.False(t, update.verified(path))
 }
