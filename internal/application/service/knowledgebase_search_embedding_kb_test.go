@@ -99,3 +99,58 @@ func TestBuildRetrievalParamsExcludesGeneratedQuestionsOnlyForDocumentKBs(t *tes
 	require.Equal(t, []string{"faq"}, faqVector.KnowledgeBaseIDs)
 	require.NotContains(t, keyword.KnowledgeBaseIDs, "faq")
 }
+
+type sharedQueryModelProbe struct {
+	interfaces.ModelService
+	owner        uint64
+	modelContext context.Context
+	lookups      int
+}
+
+func (p *sharedQueryModelProbe) GetEmbeddingModelForTenant(
+	ctx context.Context, _ string, owner uint64,
+) (embedding.Embedder, error) {
+	p.owner = owner
+	p.modelContext = ctx
+	p.lookups++
+	return textOnlyEmbedder{}, nil
+}
+
+func (p *sharedQueryModelProbe) GetUsableModel(ctx context.Context, id string) (*types.Model, error) {
+	p.modelContext = ctx
+	p.lookups++
+	return buildModel(id, "embed", "https://embedding.example"), nil
+}
+
+func TestModelBindingsSharedQueryRechecksAccessBeforeLookup(t *testing.T) {
+	kb := &types.KnowledgeBase{
+		ID: "shared", TenantID: 2, EmbeddingModelID: "private-embedding", SummaryModelID: "private-summary",
+	}
+	shares := &fakeKBShareForAuth{allowed: map[string]map[uint64]bool{kb.ID: {1: true}}}
+	models := &sharedQueryModelProbe{}
+	svc := &knowledgeBaseService{
+		repo:           &fakeKBRepo{rows: map[string]*types.KnowledgeBase{kb.ID: kb}},
+		kbShareService: shares, modelService: models,
+	}
+	ctx := types.WithCaller(ctxWithTenant(1), types.Caller{TenantID: 1, UserID: "viewer", Role: types.TenantRoleViewer})
+	require.NotEmpty(t, svc.ResolveEmbeddingModelKeys(ctx, []*types.KnowledgeBase{kb})[kb.ID])
+	require.True(t, types.HasModelBinding(models.modelContext, kb.EmbeddingModelID))
+	require.False(t, types.HasModelBinding(models.modelContext, kb.SummaryModelID))
+
+	_, err := svc.GetQueryEmbedding(ctx, kb.ID, "query")
+	require.NoError(t, err)
+	require.Equal(t, kb.TenantID, models.owner)
+	require.True(t, types.HasModelBinding(models.modelContext, kb.EmbeddingModelID))
+	require.False(t, types.HasModelBinding(models.modelContext, kb.SummaryModelID))
+	require.Equal(t, types.CallerFromContext(ctx), types.CallerFromContext(models.modelContext))
+	require.False(t, types.HasModelBinding(ctx, kb.EmbeddingModelID))
+
+	delete(shares.allowed, kb.ID)
+	ctx = types.WithExecutionTenant(ctx, kb.TenantID)
+	require.Empty(t, svc.ResolveEmbeddingModelKeys(ctx, []*types.KnowledgeBase{kb}))
+	_, err = svc.GetQueryEmbedding(ctx, kb.ID, "query")
+	require.Error(t, err)
+	_, err = svc.GetQueryImageEmbedding(ctx, kb.ID, []byte("image"))
+	require.Error(t, err)
+	require.Equal(t, 2, models.lookups, "revoked queries must fail before any model lookup")
+}

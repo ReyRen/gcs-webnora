@@ -83,28 +83,14 @@ func TestAppendUnique(t *testing.T) {
 
 func TestReconstructContent(t *testing.T) {
 	chunks := []*types.Chunk{
-		{ChunkIndex: 2, ChunkType: types.ChunkTypeText, Content: "Third paragraph."},
-		{ChunkIndex: 0, ChunkType: types.ChunkTypeText, Content: "First paragraph."},
-		{ChunkIndex: 1, ChunkType: types.ChunkTypeText, Content: "Second paragraph."},
-		{ChunkIndex: 3, ChunkType: types.ChunkTypeImageOCR, Content: "OCR text should be excluded."},
+		{ChunkIndex: 2, ChunkType: types.ChunkTypeText, IsEnabled: true, Content: "Third paragraph."},
+		{ChunkIndex: 0, ChunkType: types.ChunkTypeText, IsEnabled: true, Content: "First paragraph."},
+		{ChunkIndex: 1, ChunkType: types.ChunkTypeText, IsEnabled: true, Content: "Second paragraph."},
+		{ChunkIndex: 3, ChunkType: types.ChunkTypeImageOCR, IsEnabled: true, Content: "OCR text should be excluded."},
+		{ChunkIndex: 4, ChunkType: types.ChunkTypeText, IsEnabled: false, Content: "Disabled text."},
 	}
 
-	content := reconstructContent(chunks)
-
-	// Should be sorted by ChunkIndex and exclude non-text chunks
-	if content == "" {
-		t.Fatal("reconstructContent should not be empty")
-	}
-
-	// Verify order: first, second, third
-	if len(content) == 0 {
-		t.Fatal("empty content")
-	}
-
-	// The first characters should be "First"
-	if content[:5] != "First" {
-		t.Errorf("Expected content to start with 'First', got: %s", content[:20])
-	}
+	require.Equal(t, "First paragraph.\nSecond paragraph.\nThird paragraph.", reconstructContent(chunks))
 }
 
 func TestReconstructContentEmpty(t *testing.T) {
@@ -516,6 +502,38 @@ func TestGenerateWithTemplateCoalescesIdenticalConcurrentRequests(t *testing.T) 
 	if got := model.calls.Load(); got != 1 {
 		t.Fatalf("identical requests reached provider %d times, want 1", got)
 	}
+}
+
+func TestWikiFullExtractionDoesNotJoinSegmentFallback(t *testing.T) {
+	svc := &wikiIngestService{}
+	ctx, cancel := context.WithTimeout(tenantTestCtx(7), 5*time.Second)
+	defer cancel()
+	segment, stop := context.WithCancel(context.WithValue(ctx, wikiSegmentFallbackKey{}, true))
+	defer stop()
+	started := make(chan struct{})
+	model := &longDocChatModel{handler: func(callCtx context.Context, _, _ string) (string, error) {
+		if callCtx.Value(wikiSegmentFallbackKey{}) == true {
+			close(started)
+			<-callCtx.Done()
+			return "", callCtx.Err()
+		}
+		return "full extraction", nil
+	}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.generateWithTemplate(segment, model, agent.WikiKnowledgeExtractPrompt, nil)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	got, err := svc.generateWithTemplate(ctx, model, agent.WikiKnowledgeExtractPrompt, nil)
+	stop()
+	require.NoError(t, err)
+	require.Equal(t, "full extraction", got)
+	require.ErrorIs(t, <-done, context.Canceled)
 }
 
 func TestWikiIngestCleanupContextDetachedFromCancelledParent(t *testing.T) {

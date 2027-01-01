@@ -14,6 +14,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func sharedDimensionQueryContext(svc *knowledgeBaseService) context.Context {
+	svc.kbShareService = &fakeKBShareForAuth{allowed: map[string]map[uint64]bool{"kb-shared": {1: true}}}
+	return types.WithCaller(ctxWithTenant(1), types.Caller{TenantID: 1, UserID: "viewer", Role: types.TenantRoleViewer})
+}
+
 func TestResolveEmbeddingModelKeys_Dimensions(t *testing.T) {
 	t.Parallel()
 
@@ -27,7 +32,7 @@ func TestResolveEmbeddingModelKeys_Dimensions(t *testing.T) {
 		models[id] = model
 	}
 	svc := newKBSvcForValidate(&fakeModelSvcForKeys{byID: models})
-	keys := svc.ResolveEmbeddingModelKeys(context.Background(), []*types.KnowledgeBase{
+	keys := svc.ResolveEmbeddingModelKeys(sharedDimensionQueryContext(svc), []*types.KnowledgeBase{
 		{ID: "kb-full", EmbeddingModelID: "full", TenantID: 1},
 		{ID: "kb-short", EmbeddingModelID: "short", TenantID: 1},
 		{ID: "kb-shared", EmbeddingModelID: "shared", TenantID: 2},
@@ -138,13 +143,15 @@ func TestSearchPipeline_GroupsByEmbeddingDimension(t *testing.T) {
 		svc.kbs = append(svc.kbs, &types.KnowledgeBase{ID: id, EmbeddingModelID: id, TenantID: tenantID})
 		targets = append(targets, &types.SearchTarget{Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: id})
 	}
-	svc.KnowledgeBaseService = newKBSvcForValidate(&fakeModelSvcForKeys{byID: models})
+	kbSvc := newKBSvcForValidate(&fakeModelSvcForKeys{byID: models})
+	svc.KnowledgeBaseService = kbSvc
 	plugin := chatpipeline.NewPluginSearch(chatpipeline.NewEventManager(), svc, nil, nil, nil, nil, nil, nil, nil, nil)
 	chat := &types.ChatManage{
 		PipelineRequest: types.PipelineRequest{SearchTargets: targets, EmbeddingTopK: 10},
 		PipelineState:   types.PipelineState{RewriteQuery: "a shared question"},
 	}
-	err := plugin.OnEvent(context.Background(), types.CHUNK_SEARCH, chat, func() *chatpipeline.PluginError {
+	ctx := sharedDimensionQueryContext(kbSvc)
+	err := plugin.OnEvent(ctx, types.CHUNK_SEARCH, chat, func() *chatpipeline.PluginError {
 		return nil
 	})
 	require.Nil(t, err)

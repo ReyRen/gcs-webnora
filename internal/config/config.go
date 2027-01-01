@@ -48,6 +48,8 @@ type AgentConfig struct {
 	// LLMCallTimeout is the default timeout for a single LLM call in seconds.
 	// Default: 120 (standard agents) or 300 (can be overridden by Env).
 	LLMCallTimeout int `yaml:"llm_call_timeout" json:"llm_call_timeout"`
+	// Unused background summaries still consume model quota. Off by default.
+	BackgroundCompaction bool `yaml:"background_compaction" json:"background_compaction"`
 	// ToolApprovalTimeoutSeconds is how long the agent waits for human approval on a flagged MCP tool.
 	// 0 means default 600 (10 minutes).
 	ToolApprovalTimeoutSeconds int `yaml:"tool_approval_timeout_seconds" json:"tool_approval_timeout_seconds"`
@@ -199,6 +201,13 @@ type ConversationConfig struct {
 	// GenerateKBDescriptionPrompt is the resolved knowledge-base description template text.
 	GenerateKBDescriptionPrompt string `yaml:"-" json:"generate_kb_description_prompt"`
 
+	// GenerateSummaryPromptOutputFormat is the reply contract declared by the
+	// resolved generate_summary template (backfill, not from YAML). Only the
+	// built-in strict-JSON profile contract sets "json"; custom prompt text
+	// or a template without a declared contract leaves it empty so the
+	// summary request stays free-form (no response_format is attached).
+	GenerateSummaryPromptOutputFormat string `yaml:"-" json:"generate_summary_prompt_output_format,omitempty"` //nolint:lll // one-line struct tag
+
 	// IntentSystemPrompts maps intent values (e.g. "greeting", "chitchat") to
 	// system prompt text. Populated by backfill from IntentPrompts templates.
 	IntentSystemPrompts map[string]string `yaml:"-" json:"-"`
@@ -343,6 +352,7 @@ type AuditConfig struct {
 // AuthConfig governs the user authentication entry points.
 type AuthConfig struct {
 	// RegistrationMode controls public and invitation password registration.
+	// Only self_serve also permits first-time OIDC account provisioning.
 	//   "self_serve" (default) — anyone may register; a new tenant is
 	//                            auto-created and the registrant becomes
 	//                            its Owner. Preserves existing behaviour.
@@ -411,16 +421,24 @@ type PromptTemplateI18n struct {
 //   - user:    用户侧 Prompt（仅在需要 system+user 配对的模板中使用，如 rewrite、keywords_extraction）
 //   - i18n:    多语言 name/description，键为 locale（如 "zh-CN"、"en-US"、"ko-KR"），后端根据请求语言替换 Name/Description 再返回
 type PromptTemplate struct {
-	ID               string                        `yaml:"id"                 json:"id"`
-	Name             string                        `yaml:"name"               json:"name"`
-	Description      string                        `yaml:"description"        json:"description"`
-	Content          string                        `yaml:"content"            json:"content"`
-	User             string                        `yaml:"user"               json:"user,omitempty"`
-	HasKnowledgeBase bool                          `yaml:"has_knowledge_base" json:"has_knowledge_base,omitempty"`
-	HasWebSearch     bool                          `yaml:"has_web_search"     json:"has_web_search,omitempty"`
-	Default          bool                          `yaml:"default"            json:"default,omitempty"`
-	Mode             string                        `yaml:"mode"               json:"mode,omitempty"`
-	I18n             map[string]PromptTemplateI18n `yaml:"i18n"               json:"-"`
+	ID               string `yaml:"id"                 json:"id"`
+	Name             string `yaml:"name"               json:"name"`
+	Description      string `yaml:"description"        json:"description"`
+	Content          string `yaml:"content"            json:"content"`
+	User             string `yaml:"user"               json:"user,omitempty"`
+	HasKnowledgeBase bool   `yaml:"has_knowledge_base" json:"has_knowledge_base,omitempty"`
+	HasWebSearch     bool   `yaml:"has_web_search"     json:"has_web_search,omitempty"`
+	Default          bool   `yaml:"default"            json:"default,omitempty"`
+	Mode             string `yaml:"mode"               json:"mode,omitempty"`
+	// OutputFormat declares the reply contract the template content asks for.
+	// "json" means the template instructs the model to answer with a strict
+	// JSON object, so callers may request structured output (response_format)
+	// without changing what the template produces. Empty means free-form
+	// text: structured output must never be forced onto such a template,
+	// because providers that validate response_format would hard-fail the
+	// request or trap the model into JSON-only replies.
+	OutputFormat string                        `yaml:"output_format"      json:"output_format,omitempty"`
+	I18n         map[string]PromptTemplateI18n `yaml:"i18n"               json:"-"`
 }
 
 // PromptTemplatesConfig 提示词模板配置
@@ -882,6 +900,9 @@ func applyAgentEnvOverrides(cfg *Config) {
 	if cfg.Agent == nil {
 		cfg.Agent = &AgentConfig{}
 	}
+	if value := strings.TrimSpace(os.Getenv("WEKNORA_AGENT_BACKGROUND_COMPACTION")); value != "" {
+		cfg.Agent.BackgroundCompaction = strings.EqualFold(value, "true")
+	}
 	if value := strings.TrimSpace(os.Getenv("WEKNORA_AGENT_LLM_TIMEOUT")); value != "" {
 		if timeout, err := time.ParseDuration(value); err == nil {
 			cfg.Agent.LLMCallTimeout = int(timeout.Seconds())
@@ -1095,6 +1116,7 @@ func backfillConversationDefaults(cfg *Config) {
 	if conv.GenerateSummaryPromptID != "" {
 		if t := FindTemplateByID(pt, conv.GenerateSummaryPromptID); t != nil {
 			conv.GenerateSummaryPrompt = t.Content
+			conv.GenerateSummaryPromptOutputFormat = t.OutputFormat
 		} else {
 			fmt.Printf("Warning: generate_summary_prompt_id %q not found\n", conv.GenerateSummaryPromptID)
 		}

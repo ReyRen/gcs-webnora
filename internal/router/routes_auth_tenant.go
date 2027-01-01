@@ -4,10 +4,12 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
 // RegisterTenantRoutes 注册空间相关的路由
@@ -227,20 +229,25 @@ func RegisterMyCredentialVaultRoutes(r *gin.RouterGroup, h *handler.CredentialVa
 }
 
 // RegisterAuthRoutes registers authentication routes
-func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rbacGuards) {
+func RegisterAuthRoutes(
+	r *gin.RouterGroup,
+	handler *handler.AuthHandler,
+	g *rbacGuards,
+	redisClient *redis.Client,
+	cleaner interfaces.ResourceCleaner,
+) {
+	// Rate-limit unauthenticated auth entrypoints by client IP (backed by Redis
+	// in multi-replica deployments). Core auth endpoints use a separate bucket
+	// from share-link invitation lookups so normal logins cannot starve invites.
+	publicAuthRL := middleware.PublicAuthRateLimitWithRedis(redisClient, cleaner)
+	coreAuthRL := middleware.AuthRateLimitWithRedis(redisClient, cleaner, "core", 60)
 	r.GET("/auth/platform-sso/config", handler.PlatformSSOConfig)
-	r.POST("/auth/platform-sso/exchange", middleware.PublicAuthRateLimit(), handler.PlatformSSOExchange)
-	r.POST("/auth/register", handler.Register)
-	// Share-link surfaces are unauthenticated and accept a plaintext
-	// token from the caller; rate-limit by IP to bound brute-force /
-	// enumeration / abuse traffic. Limiter is shared across both
-	// endpoints (see middleware/auth_public_ratelimit.go) so total
-	// budget per IP is intuitive.
-	publicAuthRL := middleware.PublicAuthRateLimit()
+	r.POST("/auth/platform-sso/exchange", publicAuthRL, handler.PlatformSSOExchange)
+	r.POST("/auth/register", coreAuthRL, handler.Register)
 	r.POST("/auth/register-by-invite", publicAuthRL, handler.RegisterByInvite)
 	r.POST("/auth/invitations/lookup", publicAuthRL, handler.LookupInvitationByToken)
-	r.POST("/auth/login", handler.Login)
-	r.POST("/auth/auto-setup", handler.AutoSetup)
+	r.POST("/auth/login", coreAuthRL, handler.Login)
+	r.POST("/auth/auto-setup", coreAuthRL, handler.AutoSetup)
 	r.GET("/auth/config", handler.GetAuthConfig)
 	r.POST("/auth/switch-tenant", handler.SwitchTenant)
 	r.GET("/auth/oidc/config", handler.GetOIDCConfig)
@@ -248,7 +255,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	r.GET("/auth/oidc/callback", handler.OIDCRedirectCallback)
 	// /auth/oidc/start：直连 302 跳转到 OIDC 提供方，供前端无法走 JS 拉取 URL 的场景直接发起登录
 	r.GET("/auth/oidc/start", handler.OIDCStart)
-	r.POST("/auth/refresh", handler.RefreshToken)
+	r.POST("/auth/refresh", coreAuthRL, handler.RefreshToken)
 	r.GET("/auth/validate", handler.ValidateToken)
 	r.POST("/auth/logout", handler.Logout)
 	// auth/me returns only the caller's own identity/profile, so it is safe

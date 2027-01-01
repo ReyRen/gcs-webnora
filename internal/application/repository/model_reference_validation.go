@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -26,7 +27,6 @@ var resourceModelColumns = map[string][]string{
 // new reference in another resource. Trusted identity-free maintenance is not
 // an interactive selection path. Wire and scoped-key writes retain their caller.
 func InstallModelReferenceValidation(db *gorm.DB, cfg *config.Config) error {
-	allowGlobal := cfg.Tenant != nil && cfg.Tenant.EnableCrossTenantAccess
 	check := func(create bool) func(*gorm.DB) {
 		return func(tx *gorm.DB) {
 			if tx.Error != nil || tx.Statement.Schema == nil {
@@ -42,7 +42,7 @@ func InstallModelReferenceValidation(db *gorm.DB, cfg *config.Config) error {
 			if caller.UserID == "" && !key {
 				return
 			}
-			if err := validateResourceModelWrite(tx, name, columns, create, allowGlobal); err != nil {
+			if err := validateResourceModelWrite(tx, name, columns, create, cfg); err != nil {
 				tx.AddError(err)
 			}
 		}
@@ -103,7 +103,7 @@ func resourceModelRows(query *gorm.DB, name string) ([]json.RawMessage, error) {
 	return rows, err
 }
 
-func validateResourceModelWrite(tx *gorm.DB, name string, columns []string, create, allowGlobal bool) error {
+func validateResourceModelWrite(tx *gorm.DB, name string, columns []string, create bool, cfg *config.Config) error {
 	// SQL expressions cannot introduce model IDs outside this validation path.
 	if values, ok := tx.Statement.Dest.(map[string]interface{}); ok {
 		relevant := false
@@ -141,7 +141,7 @@ func validateResourceModelWrite(tx *gorm.DB, name string, columns []string, crea
 			if err != nil {
 				return err
 			}
-			if err := authorizeNewModelReferences(tx, nil, ids, allowGlobal); err != nil {
+			if err := authorizeNewModelReferences(tx, nil, ids, cfg); err != nil {
 				return err
 			}
 		}
@@ -234,14 +234,14 @@ func validateResourceModelWrite(tx *gorm.DB, name string, columns []string, crea
 		if err != nil {
 			return err
 		}
-		if err := authorizeNewModelReferences(tx, previous, ids, allowGlobal); err != nil {
+		if err := authorizeNewModelReferences(tx, previous, ids, cfg); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func authorizeNewModelReferences(tx *gorm.DB, previous, next []string, allowGlobal bool) error {
+func authorizeNewModelReferences(tx *gorm.DB, previous, next []string, cfg *config.Config) error {
 	seen := make(map[string]bool)
 	for _, id := range previous {
 		seen[id] = true
@@ -286,7 +286,9 @@ func authorizeNewModelReferences(tx *gorm.DB, previous, next []string, allowGlob
 		}
 	}
 	for _, model := range models {
-		allowed := model.IsBuiltin || scopedKey && model.TenantID == caller.TenantID || !scopedKey && user.CanAccessAllTenants && allowGlobal
+		allowed := model.IsBuiltin ||
+			(scopedKey && model.TenantID == caller.TenantID) ||
+			(!scopedKey && access.IsCrossTenantSuperuserUser(&user, cfg))
 		for _, member := range memberships {
 			if member.TenantID == model.TenantID && member.Role.IsValid() {
 				allowed = true

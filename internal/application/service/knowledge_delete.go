@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"github.com/Tencent/WeKnora/internal/utils"
 	"github.com/hibiken/asynq"
 	"golang.org/x/sync/errgroup"
 )
@@ -30,7 +31,7 @@ func collectImageURLs(ctx context.Context, imageInfos []string) []string {
 			continue
 		}
 		for _, img := range images {
-			if img.URL != "" {
+			if img != nil && img.URL != "" {
 				if _, exists := seen[img.URL]; !exists {
 					seen[img.URL] = struct{}{}
 					urls = append(urls, img.URL)
@@ -60,7 +61,18 @@ func mergeKnowledgeReleaseURLs(
 	knowledgeIDs []string,
 	imageURLs []string,
 ) []string {
+	return knowledgeImageReleaseURLs(ctx, catalog, knowledgeIDs, imageURLs, true)
+}
+
+// ImageInfo may contain legacy client-provided URLs. Only catalog bindings
+// identify derived resources. Legacy images must be workspace exports, never
+// original uploads. A re-index releases only retired images, not all bindings.
+func knowledgeImageReleaseURLs(
+	ctx context.Context, catalog interfaces.ResourceCatalog, knowledgeIDs, imageURLs []string, removeDocument bool,
+) []string {
+	tenantID, _ := types.TenantIDFromContext(ctx)
 	seen := make(map[string]struct{}, len(imageURLs))
+	requested := make(map[string]bool)
 	out := make([]string, 0, len(imageURLs))
 	add := func(url string) {
 		url = strings.TrimSpace(url)
@@ -74,9 +86,14 @@ func mergeKnowledgeReleaseURLs(
 		out = append(out, url)
 	}
 	for _, url := range imageURLs {
-		add(url)
+		url = strings.TrimSpace(url)
+		if _, ok := types.ParseResourcePath(url); ok {
+			requested[url] = true
+		} else if utils.ValidateKBScopedStoragePath(url, tenantID) == nil {
+			add(url)
+		}
 	}
-	if catalog == nil || len(knowledgeIDs) == 0 {
+	if catalog == nil || len(knowledgeIDs) == 0 || (!removeDocument && len(requested) == 0) {
 		return out
 	}
 	refs, err := catalog.ListReferencesByOwner(ctx, types.ResourceOwnerKnowledge, knowledgeIDs...)
@@ -85,7 +102,9 @@ func mergeKnowledgeReleaseURLs(
 		return out
 	}
 	for _, ref := range refs {
-		add(ref)
+		if removeDocument || requested[ref] {
+			add(ref)
+		}
 	}
 	return out
 }
@@ -167,6 +186,9 @@ func deleteExtractedImagesWithResolver(
 	}
 	logger.Infof(ctx, "Deleting %d extracted images", len(imageURLs))
 	for _, url := range imageURLs {
+		if ctx.Err() != nil {
+			return
+		}
 		if isExternalHTTPURL(url) {
 			continue
 		}
@@ -320,7 +342,8 @@ func (s *knowledgeService) cleanupWikiReferences(
 		remaining := removeSourceRef(page.SourceRefs, knowledgeID)
 
 		if len(remaining) == 0 {
-			if err := s.wikiService.DeletePage(ctx, kbID, page.Slug); err != nil {
+			deleteCtx := types.WithWikiPageWriteSnapshot(ctx, page)
+			if err := s.wikiService.DeletePage(deleteCtx, kbID, page.Slug); err != nil {
 				logger.Warnf(ctx, "wiki cleanup: failed to delete page %s: %v", page.Slug, err)
 				cleanupErr = errors.Join(cleanupErr, err)
 			} else {
@@ -442,6 +465,7 @@ func removeChunkRefs(refs types.StringArray, removed map[string]bool) types.Stri
 }
 
 type knowledgeVectorDeleteGroup struct {
+	TenantID         uint64
 	VectorStoreID    string
 	EmbeddingModelID string
 	Type             string
@@ -453,6 +477,7 @@ func buildKnowledgeVectorDeleteGroups(
 	knowledgeBases map[string]*types.KnowledgeBase,
 ) []knowledgeVectorDeleteGroup {
 	type groupKey struct {
+		TenantID         uint64
 		VectorStoreID    string
 		EmbeddingModelID string
 		Type             string
@@ -464,10 +489,17 @@ func buildKnowledgeVectorDeleteGroups(
 			continue
 		}
 		var vectorStoreID string
-		if kb := knowledgeBases[knowledge.KnowledgeBaseID]; kb != nil && kb.VectorStoreID != nil {
-			vectorStoreID = strings.TrimSpace(*kb.VectorStoreID)
+		ownerTenantID := knowledge.TenantID
+		if kb := knowledgeBases[knowledge.KnowledgeBaseID]; kb != nil {
+			if kb.VectorStoreID != nil {
+				vectorStoreID = strings.TrimSpace(*kb.VectorStoreID)
+			}
+			if kb.TenantID != 0 {
+				ownerTenantID = kb.TenantID
+			}
 		}
 		key := groupKey{
+			TenantID:         ownerTenantID,
 			VectorStoreID:    vectorStoreID,
 			EmbeddingModelID: knowledge.EmbeddingModelID,
 			Type:             knowledge.Type,
@@ -478,6 +510,7 @@ func buildKnowledgeVectorDeleteGroups(
 	groups := make([]knowledgeVectorDeleteGroup, 0, len(grouped))
 	for key, knowledgeIDs := range grouped {
 		groups = append(groups, knowledgeVectorDeleteGroup{
+			TenantID:         key.TenantID,
 			VectorStoreID:    key.VectorStoreID,
 			EmbeddingModelID: key.EmbeddingModelID,
 			Type:             key.Type,
@@ -504,34 +537,10 @@ func (s *knowledgeService) executeKnowledgeDelete(plan *knowledgeDeletePlan, sin
 	knowledgeBases, kbFileServices := plan.kbs, plan.files
 	tenantInfo, _ := types.TenantInfoFromContext(ctx)
 
-	// Mark all as deleting first to prevent async task conflicts.
-	// Remember which entries still had queued / in-flight downstream tasks
-	// so we can dequeue them in one pass after marking.
-	var inFlightIDs []string
-	for _, knowledge := range knowledgeList {
-		prev := knowledge.ParseStatus
-		before := *knowledge
-		knowledge.ParseStatus = types.ParseStatusDeleting
-		if !plan.rowsDeleted {
-			if err := s.repo.UpdateKnowledgeForTransfer(ctx, &before, knowledge); err != nil {
-				logger.GetLogger(ctx).WithField("error", err).WithField("knowledge_id", knowledge.ID).
-					Errorf("DeleteKnowledgeList failed to mark as deleting")
-				return err
-			}
-		}
-		if prev == types.ParseStatusPending || prev == types.ParseStatusProcessing {
-			inFlightIDs = append(inFlightIDs, knowledge.ID)
-		}
+	if err := s.markDeleting(plan); err != nil {
+		return err
 	}
 	logger.Infof(ctx, "Marked %d knowledge entries as deleting", len(knowledgeList))
-
-	// Best-effort dequeue of downstream tasks for in-flight entries.
-	// Workers also check deletion state; this avoids waking them unnecessarily.
-	// The loop is per-knowledge because
-	// the inspector only filters by knowledge_id, not by ID set.
-	for _, kid := range inFlightIDs {
-		s.dequeueKnowledgeTasks(ctx, kid)
-	}
 
 	chunkImageInfos := plan.imageInfo
 	knowledgeToKB := make(map[string]string)
@@ -579,7 +588,10 @@ func (s *knowledgeService) executeKnowledgeDelete(plan *knowledgeDeletePlan, sin
 				logger.GetLogger(ctx).WithField("error", err).Errorf("DeleteKnowledge delete knowledge embedding failed")
 				return err
 			}
-			embeddingModel, err := s.modelService.GetEmbeddingModel(types.WithModelBindings(ctx, group.EmbeddingModelID), group.EmbeddingModelID)
+			embeddingModel, err := getEmbeddingModelForTenant(
+				types.WithModelBindings(ctx, group.EmbeddingModelID), s.modelService,
+				group.EmbeddingModelID, group.TenantID,
+			)
 			if err != nil {
 				logger.GetLogger(ctx).WithField("error", err).Errorf("DeleteKnowledge get embedding model failed")
 				return err
@@ -759,7 +771,10 @@ func (s *knowledgeService) cleanupKnowledgeResources(ctx context.Context, knowle
 			logger.GetLogger(ctx).WithField("error", err).Error("Failed to init retrieve engine during cleanup")
 			cleanupErr = errors.Join(cleanupErr, err)
 		} else {
-			embeddingModel, modelErr := s.modelService.GetEmbeddingModel(types.WithModelBindings(ctx, knowledge.EmbeddingModelID), knowledge.EmbeddingModelID)
+			embeddingModel, modelErr := getEmbeddingModelForTenant(
+				types.WithModelBindings(ctx, knowledge.EmbeddingModelID), s.modelService,
+				knowledge.EmbeddingModelID, knowledge.TenantID,
+			)
 			if modelErr != nil {
 				logger.GetLogger(ctx).WithField("error", modelErr).Error("Failed to get embedding model during cleanup")
 				cleanupErr = errors.Join(cleanupErr, modelErr)
@@ -791,7 +806,9 @@ func (s *knowledgeService) cleanupKnowledgeResources(ctx context.Context, knowle
 	// be re-bound. Unioning in catalog bindings here would therefore delete
 	// markdown-only images that the new body still references. The paths that
 	// actually remove a knowledge entry do union -- see mergeKnowledgeReleaseURLs.
-	imageURLs := collectImageURLs(ctx, imageInfoStrs)
+	imageURLs := knowledgeImageReleaseURLs(
+		ctx, s.resourceCatalog, []string{knowledge.ID}, collectImageURLs(ctx, imageInfoStrs), false,
+	)
 	// Preserve the document's own source file: reparse/moveKnowledgeReparse
 	// runs after this cleanup and still needs knowledge.FilePath intact.
 	if knowledge.FilePath != "" && len(imageURLs) > 0 {

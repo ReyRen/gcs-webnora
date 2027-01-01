@@ -129,7 +129,9 @@ func TestUserModelCatalogPreservesIDsAndRechecksMembership(t *testing.T) {
 	_, err = catalog.GetAvailableModel(ctx, "collaborative")
 	require.ErrorIs(t, err, ErrModelNotFound)
 
-	svc := NewModelService(models, &stubKBRepoForModelDelete{}, &stubAgentRepoForModelDelete{}, nil, nil, nil, catalog)
+	svc := NewModelService(
+		nil, models, &stubKBRepoForModelDelete{}, &stubAgentRepoForModelDelete{}, nil, nil, nil, catalog,
+	)
 	_, err = svc.GetUsableModel(ctx, "private")
 	require.ErrorIs(t, err, ErrModelNotFound)
 	_, err = svc.GetUsableModel(types.WithExecutionTenant(ctx, 3), "private")

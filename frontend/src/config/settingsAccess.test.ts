@@ -37,3 +37,10 @@ test('system administration settings stay explicitly system-admin-only', () => {
     ['system-global', 'model-catalog', 'runtime-queues', 'platform-api-keys', 'system-audit-log'],
   )
 })
+
+test('business users have no model metering or billing settings', () => {
+  for (const section of ['model-governance', 'system-model-usage']) {
+    assert.equal(SETTINGS_SECTION_MIN_ROLE[section], undefined)
+    assert.equal(SYSTEM_ADMIN_SETTINGS_SECTIONS.has(section), false)
+  }
+})
