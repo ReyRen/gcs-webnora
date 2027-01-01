@@ -2949,8 +2949,15 @@ func (s *wikiIngestService) generateWithTemplateResult(
 		Messages []chat.Message    `json:"messages"`
 		Options  *chat.ChatOptions `json:"options"`
 	}{Messages: messages, Options: opts})
+	// A failed segment cancels its siblings. The full extraction can start
+	// before those calls leave singleflight, using the same prompt and model.
+	// Separate only in-flight work so completed checkpoints remain reusable.
+	requestScope := "wiki_exact_request"
+	if fallback, _ := ctx.Value(wikiSegmentFallbackKey{}).(bool); fallback {
+		requestScope = "wiki_segment_fallback"
+	}
 	requestKey := chat.BuildPromptCacheKey(
-		tenantID, chatModel.GetModelID(), "wiki_exact_request",
+		tenantID, chatModel.GetModelID(), requestScope,
 		chat.FingerprintPromptPrefix(string(requestJSON)),
 	)
 

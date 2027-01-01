@@ -504,6 +504,38 @@ func TestGenerateWithTemplateCoalescesIdenticalConcurrentRequests(t *testing.T) 
 	}
 }
 
+func TestWikiFullExtractionDoesNotJoinSegmentFallback(t *testing.T) {
+	svc := &wikiIngestService{}
+	ctx, cancel := context.WithTimeout(tenantTestCtx(7), 5*time.Second)
+	defer cancel()
+	segment, stop := context.WithCancel(context.WithValue(ctx, wikiSegmentFallbackKey{}, true))
+	defer stop()
+	started := make(chan struct{})
+	model := &longDocChatModel{handler: func(callCtx context.Context, _, _ string) (string, error) {
+		if callCtx.Value(wikiSegmentFallbackKey{}) == true {
+			close(started)
+			<-callCtx.Done()
+			return "", callCtx.Err()
+		}
+		return "full extraction", nil
+	}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := svc.generateWithTemplate(segment, model, agent.WikiKnowledgeExtractPrompt, nil)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	got, err := svc.generateWithTemplate(ctx, model, agent.WikiKnowledgeExtractPrompt, nil)
+	stop()
+	require.NoError(t, err)
+	require.Equal(t, "full extraction", got)
+	require.ErrorIs(t, <-done, context.Canceled)
+}
+
 func TestWikiIngestCleanupContextDetachedFromCancelledParent(t *testing.T) {
 	parent := context.WithValue(context.Background(), types.TenantIDContextKey, uint64(42))
 	ctx, cancel := context.WithCancel(parent)

@@ -62,6 +62,8 @@ type citationPipelineOutcome struct {
 	NewSlugCount   int
 }
 
+type wikiSegmentFallbackKey struct{}
+
 // extractCandidateSlugs runs Pass 0 of the chunk-cited pipeline: it scans all
 // segments of the reconstructed document text and returns a lightweight
 // skeleton of every significant entity/concept. Unlike the legacy single-shot
@@ -106,6 +108,7 @@ func (s *wikiIngestService) extractCandidateSlugs(
 			return raw, nil
 		},
 		func(callCtx context.Context, segContent string) (string, error) {
+			callCtx = context.WithValue(callCtx, wikiSegmentFallbackKey{}, true)
 			raw, callErr := s.generateWithTemplate(
 				callCtx, chatModel, agent.WikiKnowledgeExtractPrompt,
 				map[string]string{
