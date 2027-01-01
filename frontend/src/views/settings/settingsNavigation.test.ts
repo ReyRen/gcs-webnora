@@ -99,3 +99,7 @@ test('closing system settings retains its explicit knowledge-base destination', 
 test('closing an overlaid settings panel leaves the underlying route alone', () => {
   assert.deepEqual(closeSettings(null, 'general', '/platform/chat/session-123'), ['blur', 'close'])
 })
+
+test('the settings dialog has no billing or usage page, including direct navigation', () => {
+  assert.doesNotMatch(source, /ModelGovernance|model-governance|system-model-usage/)
+})

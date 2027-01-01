@@ -136,6 +136,14 @@ func (s *knowledgeBaseService) GetRepository() interfaces.KnowledgeBaseRepositor
 func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 	kb *types.KnowledgeBase,
 ) (*types.KnowledgeBase, error) {
+	if err := ValidateChunkSize(kb.ChunkingConfig.ChunkSize); err != nil {
+		return nil, err
+	}
+	if n, tooLong := types.NameTooLong(kb.Name); tooLong {
+		return nil, apperrors.NewBadRequestError(fmt.Sprintf(
+			"name is %d characters; the maximum is %d", n, types.MaxNameRunes))
+	}
+
 	// Generate UUID and set creation timestamps
 	if kb.ID == "" {
 		kb.ID = uuid.New().String()
@@ -150,7 +158,8 @@ func (s *knowledgeBaseService) CreateKnowledgeBase(ctx context.Context,
 	// stays tenant-owned (CreatorID == ""), which matches the original
 	// API-key semantics (any human Admin can manage it) and prevents a
 	// later "list KBs by creator" feature from surfacing rows nobody can
-	// re-attribute.
+	// re-attribute. Discard any creator_id supplied in the request first.
+	kb.CreatorID = ""
 	if uid, ok := types.UserIDFromContext(ctx); ok && !types.IsSyntheticUserID(uid) {
 		kb.CreatorID = uid
 	}
@@ -603,7 +612,6 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 	}
 
 	logger.Infof(ctx, "Updating knowledge base, ID: %s, name: %s", id, name)
-
 	// Get existing knowledge base
 	kb, err := s.repo.GetKnowledgeBaseByID(ctx, id)
 	if err != nil {
@@ -611,6 +619,20 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 			"knowledge_base_id": id,
 		})
 		return nil, err
+	}
+
+	if name != kb.Name {
+		if n, tooLong := types.NameTooLong(name); tooLong {
+			return nil, apperrors.NewBadRequestError(fmt.Sprintf(
+				"name is %d characters; the maximum is %d", n, types.MaxNameRunes))
+		}
+	}
+
+	// PATCH carries forward untouched settings, including values saved before validation.
+	if config != nil && config.ChunkingConfig.ChunkSize != kb.ChunkingConfig.ChunkSize {
+		if err := ValidateChunkSize(config.ChunkingConfig.ChunkSize); err != nil {
+			return nil, err
+		}
 	}
 
 	ctx = types.WithKnowledgeBaseModels(ctx, kb)
@@ -855,9 +877,11 @@ func (s *knowledgeBaseService) TogglePinKnowledgeBase(
 	if id == "" {
 		return nil, errors.New("knowledge base ID cannot be empty")
 	}
-	tenantID := types.MustTenantIDFromContext(ctx)
-	userID, ok := types.UserIDFromContext(ctx)
-	if !ok || userID == "" {
+	// Pin state belongs to the calling user's active workspace, not the shared
+	// KB owner's workspace (which KBAccessRead binds onto TenantIDContextKey).
+	tenantID := access.CallerTenantID(ctx)
+	userID := access.CallerUserID(ctx)
+	if userID == "" {
 		// API-key callers without a user identity can't have a personal
 		// pin set. We surface this rather than silently flipping a
 		// shared-tenant flag like the old behaviour.
@@ -1199,7 +1223,10 @@ func (s *knowledgeBaseService) ProcessKBDelete(ctx context.Context, t *asynq.Tas
 			}
 
 			for key, knowledgeGroup := range embeddingGroups {
-				embeddingModel, err := s.modelService.GetEmbeddingModel(types.WithModelBindings(ctx, key.EmbeddingModelID), key.EmbeddingModelID)
+				embeddingModel, err := getEmbeddingModelForTenant(
+					types.WithModelBindings(ctx, key.EmbeddingModelID), s.modelService,
+					key.EmbeddingModelID, payload.TenantID,
+				)
 				if err != nil {
 					logger.Warnf(ctx, "Failed to get embedding model %s: %v", key.EmbeddingModelID, err)
 					continue

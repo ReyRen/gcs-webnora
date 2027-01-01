@@ -60,7 +60,7 @@ func newBuiltinModelTestHarness(t *testing.T) *builtinModelTestHarness {
 	}
 
 	repo := repository.NewModelRepository(db)
-	modelSvc := service.NewModelService(repo, nil, nil, nil, nil, nil, nil)
+	modelSvc := service.NewModelService(nil, repo, nil, nil, nil, nil, nil, nil)
 	initHandler := handler.NewInitializationHandler(cfg, nil, modelSvc, nil, nil, nil, nil, nil, nil, nil)
 	modelHandler := handler.NewModelHandler(modelSvc, nil, nil, nil)
 	credHandler := handler.NewModelCredentialsHandler(modelSvc)

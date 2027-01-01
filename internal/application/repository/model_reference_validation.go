@@ -26,7 +26,7 @@ var resourceModelColumns = map[string][]string{
 // new reference in another resource. Trusted identity-free maintenance is not
 // an interactive selection path. Wire and scoped-key writes retain their caller.
 func InstallModelReferenceValidation(db *gorm.DB, cfg *config.Config) error {
-	allowGlobal := cfg.Tenant != nil && cfg.Tenant.EnableCrossTenantAccess
+	allowGlobal := cfg != nil && cfg.Tenant != nil && cfg.Tenant.EnableCrossTenantAccess
 	check := func(create bool) func(*gorm.DB) {
 		return func(tx *gorm.DB) {
 			if tx.Error != nil || tx.Statement.Schema == nil {

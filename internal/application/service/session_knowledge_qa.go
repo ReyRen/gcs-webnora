@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	chatpipeline "github.com/Tencent/WeKnora/internal/application/service/chat_pipeline"
 	"github.com/Tencent/WeKnora/internal/common"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
@@ -27,6 +28,8 @@ func (s *sessionService) KnowledgeQA(
 	req *types.QARequest,
 	eventBus *event.EventBus,
 ) error {
+	ctx = types.WithModelAgent(ctx, req.CustomAgent)
+	ctx = types.WithSessionID(ctx, req.Session.ID)
 	webSearchEnabled := resolveWebSearchEnabled(req)
 	logger.Infof(
 		ctx,
@@ -79,14 +82,7 @@ func (s *sessionService) KnowledgeQA(
 	}
 
 	// Initialize ChatManage defaults from config.yaml
-	summaryConfig := types.SummaryConfig{
-		Prompt:              s.cfg.Conversation.Summary.Prompt,
-		ContextTemplate:     s.cfg.Conversation.Summary.ContextTemplate,
-		Temperature:         s.cfg.Conversation.Summary.Temperature,
-		NoMatchPrefix:       s.cfg.Conversation.Summary.NoMatchPrefix,
-		MaxCompletionTokens: s.cfg.Conversation.Summary.MaxCompletionTokens,
-		Thinking:            s.cfg.Conversation.Summary.Thinking,
-	}
+	summaryConfig := summaryConfigFromConfig(s.cfg.Conversation.Summary)
 	fallbackStrategy := types.FallbackStrategy(s.cfg.Conversation.FallbackStrategy)
 	if fallbackStrategy == "" {
 		fallbackStrategy = types.FallbackStrategyFixed
@@ -489,6 +485,9 @@ func (s *sessionService) buildSearchTargets(
 			return kbTenantMap[kbID]
 		}
 		kb := kbByID[kbID]
+		if access.IsChatHistoryIndex(ctx, kb) {
+			return 0
+		}
 		kbTenantMap[kbID] = caller.TenantID
 		if kb != nil {
 			kbTenantMap[kbID] = 0
@@ -542,6 +541,24 @@ func (s *sessionService) buildSearchTargets(
 				continue
 			}
 			kbToKnowledgeIDs[k.KnowledgeBaseID] = append(kbToKnowledgeIDs[k.KnowledgeBaseID], k.ID)
+		}
+
+		// A selected file must not expose internal message indexes.
+		if len(kbToKnowledgeIDs) > 0 {
+			ids := make([]string, 0, len(kbToKnowledgeIDs))
+			for id := range kbToKnowledgeIDs {
+				ids = append(ids, id)
+			}
+			owners, err := s.knowledgeBaseService.GetKnowledgeBasesByIDsOnly(ctx, ids)
+			if err != nil {
+				return nil, fmt.Errorf("resolve selected knowledge bases: %w", err)
+			}
+			for _, kb := range owners {
+				if access.IsChatHistoryIndex(ctx, kb) {
+					delete(kbToKnowledgeIDs, kb.ID)
+					delete(tagIDsByKB, kb.ID)
+				}
+			}
 		}
 
 		// Create SearchTargetTypeKnowledge targets for each KB with specific files

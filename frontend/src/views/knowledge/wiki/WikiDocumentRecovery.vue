@@ -9,7 +9,7 @@
     <section class="recovery-panel">
       <div class="recovery-intro">
         <t-icon name="info-circle" size="16px" />
-        <p>{{ t('knowledgeEditor.wikiRecovery.description') }} {{ t('knowledgeEditor.wikiRecovery.accounting') }}</p>
+        <p>{{ t('knowledgeEditor.wikiRecovery.description') }}</p>
       </div>
       <div class="recovery-controls">
         <div class="recovery-filters">
@@ -52,8 +52,6 @@
             </template>
             {{ t('knowledgeEditor.wikiRecovery.progress', { retries: Math.max(0, doc.fail_count - 1), pageRetries: doc.page_retries }) }}
             · {{ new Date(doc.wiki_updated_at).toLocaleString(locale) }}
-            <br />
-            {{ t('knowledgeEditor.wikiRecovery.usage', { calls: doc.model_calls, reported: doc.reported_calls, tokens: doc.reported_calls ? doc.tokens.toLocaleString() : '—' }) }}
           </div>
           <details v-if="canRetry(doc)" class="recovery-error">
             <summary>{{ t('knowledgeEditor.wikiRecovery.failureDetails') }}</summary>

@@ -28,7 +28,7 @@ services:
       retries: 5
 
   postgres:
-    image: paradedb/paradedb:v0.25.11-pg17
+    image: paradedb/paradedb:v0.26.1-pg17
     container_name: gcs-webnora-postgres-dev
     logging: *default-logging
     environment:
@@ -69,7 +69,7 @@ services:
     restart: unless-stopped
 
   docreader:
-    image: wechatopenai/weknora-docreader:latest
+    image: wechatopenai/weknora-docreader:v0.9.3
     container_name: gcs-webnora-docreader-dev
     logging: *default-logging
     env_file: ../.env
@@ -105,6 +105,8 @@ services:
     env_file: ../.env
     environment:
       PATH: /usr/local/go/bin:/runtime/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+      AUTO_RECOVER_DIRTY: "false"
+      ALLOW_MIGRATION_FAILURE: "false"
       GOTOOLCHAIN: local
       GOPROXY: https://goproxy.cn,https://proxy.golang.org,direct
       GOPATH: /runtime/go

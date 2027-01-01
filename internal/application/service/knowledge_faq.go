@@ -51,6 +51,9 @@ func (s *knowledgeService) ListFAQEntries(ctx context.Context,
 		if err != nil {
 			return nil, werrors.NewNotFoundError("标签不存在")
 		}
+		if err := validateFAQTagScope(tag, effectiveTenantID, kb.ID); err != nil {
+			return nil, err
+		}
 		tagUUIDs = []string{tag.ID}
 	}
 
@@ -80,6 +83,9 @@ func (s *knowledgeService) ListFAQEntries(ctx context.Context,
 		tags, err := s.tagRepo.GetByIDs(ctx, effectiveTenantID, tagIDs)
 		if err == nil {
 			for _, tag := range tags {
+				if validateFAQTagScope(tag, effectiveTenantID, kb.ID) != nil {
+					continue
+				}
 				tagNameMap[tag.ID] = tag.Name
 				tagSeqIDMap[tag.ID] = tag.SeqID
 			}
@@ -165,7 +171,7 @@ func (s *knowledgeService) CreateFAQEntry(ctx context.Context,
 	}
 
 	// 获取embedding模型
-	embeddingModel, err := s.modelService.GetEmbeddingModel(types.WithKnowledgeBaseModels(ctx, kb), kb.EmbeddingModelID)
+	embeddingModel, err := getKBEmbeddingModel(ctx, s.modelService, kb)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get embedding model: %w", err)
 	}
@@ -209,7 +215,7 @@ func (s *knowledgeService) CreateFAQEntry(ctx context.Context,
 
 	// 索引chunk：交互式创建给索引步骤设硬上限，避免 embedding 抖动把请求拖长
 	indexCtx, cancelIndex := context.WithTimeout(ctx, faqCreateIndexBudget)
-	indexErr := s.indexFAQChunks(indexCtx, kb, faqKnowledge, []*types.Chunk{chunk}, embeddingModel, true, false)
+	indexErr := s.indexFAQChunks(indexCtx, kb, faqKnowledge, []*types.Chunk{chunk}, embeddingModel, faqIndexNewEntry)
 	cancelIndex()
 	if indexErr != nil {
 		// 如果索引失败，删除已创建的chunk。回滚失败会留下一条 stored 状态的
@@ -232,7 +238,7 @@ func (s *knowledgeService) CreateFAQEntry(ctx context.Context,
 	tagSeqIDMap := make(map[string]int64)
 	if chunk.TagID != "" {
 		tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-		if tagErr == nil && tag != nil {
+		if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 			tagSeqIDMap[tag.ID] = tag.SeqID
 		}
 	}
@@ -246,7 +252,7 @@ func (s *knowledgeService) CreateFAQEntry(ctx context.Context,
 	// 查询TagName
 	if chunk.TagID != "" {
 		tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-		if tagErr == nil && tag != nil {
+		if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 			entry.TagName = tag.Name
 		}
 	}
@@ -309,7 +315,7 @@ func (s *knowledgeService) GetFAQEntry(ctx context.Context,
 	tagSeqIDMap := make(map[string]int64)
 	if chunk.TagID != "" {
 		tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-		if tagErr == nil && tag != nil {
+		if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 			tagSeqIDMap[tag.ID] = tag.SeqID
 		}
 	}
@@ -323,7 +329,7 @@ func (s *knowledgeService) GetFAQEntry(ctx context.Context,
 	// 查询TagName
 	if chunk.TagID != "" {
 		tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-		if tagErr == nil && tag != nil {
+		if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 			entry.TagName = tag.Name
 		}
 	}
@@ -359,6 +365,18 @@ func (s *knowledgeService) UpdateFAQEntry(ctx context.Context,
 		return nil, err
 	}
 
+	var tagID string
+	if payload.TagID > 0 {
+		tag, tagErr := s.tagRepo.GetBySeqID(ctx, tenantID, payload.TagID)
+		if tagErr != nil {
+			return nil, werrors.NewNotFoundError("标签不存在")
+		}
+		if err := validateFAQTagScope(tag, tenantID, kb.ID); err != nil {
+			return nil, err
+		}
+		tagID = tag.ID
+	}
+
 	// 检查标准问和相似问是否与其他条目重复
 	if err := s.checkFAQQuestionDuplicate(ctx, tenantID, kb.ID, chunk.ID, meta); err != nil {
 		return nil, err
@@ -391,16 +409,7 @@ func (s *knowledgeService) UpdateFAQEntry(ctx context.Context,
 	}
 	chunk.Content = buildFAQChunkContent(meta, indexMode)
 
-	// Convert tag seq_id to UUID
-	if payload.TagID > 0 {
-		tag, tagErr := s.tagRepo.GetBySeqID(ctx, tenantID, payload.TagID)
-		if tagErr != nil {
-			return nil, werrors.NewNotFoundError("标签不存在")
-		}
-		chunk.TagID = tag.ID
-	} else {
-		chunk.TagID = ""
-	}
+	chunk.TagID = tagID
 
 	if payload.IsEnabled != nil {
 		chunk.IsEnabled = *payload.IsEnabled
@@ -427,7 +436,7 @@ func (s *knowledgeService) UpdateFAQEntry(ctx context.Context,
 		return nil, err
 	}
 
-	embeddingModel, err := s.modelService.GetEmbeddingModel(types.WithKnowledgeBaseModels(ctx, kb), kb.EmbeddingModelID)
+	embeddingModel, err := getKBEmbeddingModel(ctx, s.modelService, kb)
 	if err != nil {
 		return nil, err
 	}
@@ -444,7 +453,7 @@ func (s *knowledgeService) UpdateFAQEntry(ctx context.Context,
 		// 删除该条目的全部旧索引（含已移除的相似问），再整体重建。
 		// 同一 SourceID 重建索引并非所有引擎都会覆盖（ES v8、Qdrant 每次写入
 		// 生成新文档 ID），不先删会留下过期内容。
-		err := s.indexFAQChunks(ctx, kb, faqKnowledge, []*types.Chunk{chunk}, embeddingModel, false, true)
+		err := s.indexFAQChunks(ctx, kb, faqKnowledge, []*types.Chunk{chunk}, embeddingModel, faqIndexUpdate)
 		if err != nil {
 			return nil, err
 		}
@@ -455,7 +464,7 @@ func (s *knowledgeService) UpdateFAQEntry(ctx context.Context,
 	tagSeqIDMap := make(map[string]int64)
 	if chunk.TagID != "" {
 		tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-		if tagErr == nil && tag != nil {
+		if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 			tagSeqIDMap[tag.ID] = tag.SeqID
 		}
 	}
@@ -469,7 +478,7 @@ func (s *knowledgeService) UpdateFAQEntry(ctx context.Context,
 	// 查询TagName
 	if chunk.TagID != "" {
 		tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-		if tagErr == nil && tag != nil {
+		if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 			entry.TagName = tag.Name
 		}
 	}
@@ -540,7 +549,7 @@ func (s *knowledgeService) AddSimilarQuestions(ctx context.Context,
 		tagSeqIDMap := make(map[string]int64)
 		if chunk.TagID != "" {
 			tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-			if tagErr == nil && tag != nil {
+			if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 				tagSeqIDMap[tag.ID] = tag.SeqID
 			}
 		}
@@ -583,7 +592,7 @@ func (s *knowledgeService) AddSimilarQuestions(ctx context.Context,
 		return nil, err
 	}
 
-	embeddingModel, err := s.modelService.GetEmbeddingModel(types.WithKnowledgeBaseModels(ctx, kb), kb.EmbeddingModelID)
+	embeddingModel, err := getKBEmbeddingModel(ctx, s.modelService, kb)
 	if err != nil {
 		return nil, err
 	}
@@ -602,7 +611,7 @@ func (s *knowledgeService) AddSimilarQuestions(ctx context.Context,
 	} else {
 		// Combined mode, re-index the whole entry. Delete first: not every
 		// engine overwrites an existing SourceID on re-index.
-		err := s.indexFAQChunks(ctx, kb, faqKnowledge, []*types.Chunk{chunk}, embeddingModel, false, true)
+		err := s.indexFAQChunks(ctx, kb, faqKnowledge, []*types.Chunk{chunk}, embeddingModel, faqIndexUpdate)
 		if err != nil {
 			return nil, err
 		}
@@ -612,7 +621,7 @@ func (s *knowledgeService) AddSimilarQuestions(ctx context.Context,
 	tagSeqIDMap := make(map[string]int64)
 	if chunk.TagID != "" {
 		tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-		if tagErr == nil && tag != nil {
+		if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 			tagSeqIDMap[tag.ID] = tag.SeqID
 		}
 	}
@@ -624,7 +633,7 @@ func (s *knowledgeService) AddSimilarQuestions(ctx context.Context,
 
 	if chunk.TagID != "" {
 		tag, tagErr := s.tagRepo.GetByID(ctx, tenantID, chunk.TagID)
-		if tagErr == nil && tag != nil {
+		if tagErr == nil && validateFAQTagScope(tag, tenantID, kb.ID) == nil {
 			entry.TagName = tag.Name
 		}
 	}
@@ -881,8 +890,8 @@ func (s *knowledgeService) UpdateFAQEntryTag(ctx context.Context, kbID string, e
 		if err != nil {
 			return err
 		}
-		if tag.KnowledgeBaseID != kb.ID {
-			return werrors.NewBadRequestError("标签不属于当前知识库")
+		if err := validateFAQTagScope(tag, tenantID, kb.ID); err != nil {
+			return err
 		}
 		resolvedTagID = tag.ID
 	}
@@ -954,6 +963,9 @@ func (s *knowledgeService) SearchFAQEntries(ctx context.Context,
 		if err == nil {
 			firstPriorityTagUUIDs = make([]string, 0, len(tags))
 			for _, tag := range tags {
+				if err := validateFAQTagScope(tag, tenantID, kb.ID); err != nil {
+					return nil, err
+				}
 				firstPriorityTagUUIDs = append(firstPriorityTagUUIDs, tag.ID)
 				firstPrioritySeqIDSet[tag.SeqID] = struct{}{}
 			}
@@ -964,6 +976,9 @@ func (s *knowledgeService) SearchFAQEntries(ctx context.Context,
 		if err == nil {
 			secondPriorityTagUUIDs = make([]string, 0, len(tags))
 			for _, tag := range tags {
+				if err := validateFAQTagScope(tag, tenantID, kb.ID); err != nil {
+					return nil, err
+				}
 				secondPriorityTagUUIDs = append(secondPriorityTagUUIDs, tag.ID)
 				secondPrioritySeqIDSet[tag.SeqID] = struct{}{}
 			}
@@ -1109,6 +1124,9 @@ func (s *knowledgeService) SearchFAQEntries(ctx context.Context,
 		tags, err := s.tagRepo.GetByIDs(ctx, tenantID, tagIDs)
 		if err == nil {
 			for _, tag := range tags {
+				if validateFAQTagScope(tag, tenantID, kb.ID) != nil {
+					continue
+				}
 				tagSeqIDMap[tag.ID] = tag.SeqID
 			}
 		}
@@ -1237,6 +1255,9 @@ func (s *knowledgeService) SearchFAQEntries(ctx context.Context,
 				// 构建TagSeqID到TagName的映射
 				tagNameMap := make(map[int64]string)
 				for _, tag := range tags {
+					if validateFAQTagScope(tag, tenantID, kb.ID) != nil {
+						continue
+					}
 					tagNameMap[tag.SeqID] = tag.Name
 				}
 
