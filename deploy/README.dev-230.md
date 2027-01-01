@@ -89,7 +89,7 @@ Mutagen 源码同步、230 服务部署与 GitHub 发布分别核对。完成发
 Harness 集成部署的用户文件、Redis 与受限账号配置见[用户存储与迁移](../docs/integrations/user-storage.md)。当前 Compose 已使用用户 JFS 目录；现有本地文件部署第一次升级时必须先停写、备份并执行迁移。
 启动脚本只准备运行缓存目录，用户文件目录由存储服务按已配置的 JFS 归属创建。
 
-## 2027-01-01 合入 WeKnora a7f3ef854
+## 2027-01-01 合入 WeKnora 95901b1e9
 
 本次更新保留已发布的 PostgreSQL 145 与 SQLite 58 及之前的迁移编号。新迁移随 Go 程序嵌入，平台版本分别升至 152 和 65。平台模型配置与用量策略见[用户模型目录](../docs/integrations/user-model-catalog.md)。
 
