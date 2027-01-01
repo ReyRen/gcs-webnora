@@ -11,7 +11,7 @@
       <文档ID>/<文件>           # 原始文件、附件及落盘资源
       exports/<文件>           # 导出和其他字节资源
   harness-system/gcs-webnora/
-    redis/                     # 服务共用 AOF/RDB，不挂入 Harness
+    redis-snapshots-x86/       # x86 的异步 RDB 副本，按时间段轮换
     backups/                   # 迁移前数据库快照、Redis 副本及文件校验清单
 ```
 
@@ -34,21 +34,23 @@ LOCAL_STORAGE_LAYOUT=platform-user
 LOCAL_STORAGE_BASE_DIR=/storage-root-jfs
 LOCAL_STORAGE_LEGACY_BASE_DIR=/runtime/data/files
 WEBNORA_USER_STORAGE_ROOT=/storage-root-jfs
-WEBNORA_SERVICE_STORAGE_ROOT=/storage-root-jfs/harness-system/gcs-webnora
+WEBNORA_SERVICE_STORAGE_ROOT=/storage-md0/renyuan/.gcs-webnora-service
 WEBNORA_APP_UID=21090
 WEBNORA_APP_GID=21090
 ```
 
 前两个 `LOCAL_STORAGE_*` 值选择新布局；`LEGACY_BASE_DIR` 仅将旧绝对引用转换为新布局内的对象位置，不读取旧数据作为兜底。未启用此布局的独立 WeKnora 部署继续使用原有平面 local 存储。不同存储实例的 local path prefix 只在当前空间 files 子目录内生效。
 
-230 的 `deploy/dev-230.compose.yml` 已配置此布局，只给可信 app 挂 JFS，Redis 只挂自己的服务目录。第一次升级必须先迁移，不能直接启动新版，否则会找错旧文件。
+230 的 `deploy/dev-230.compose.yml` 只给可信 app 挂 JFS。Redis 挂载独立本地目录 `$WEBNORA_SERVICE_STORAGE_ROOT/redis`，以免对象存储故障阻塞 AOF 刷盘。切换已有实例前先看 [Redis 迁移和备份](../../deploy/README.dev-230.md#redis-x86)，不能指向空目录或历史副本。
 
 ## 迁移现有数据
+
+以下步骤仅适用于用户文件尚在旧运行目录、Redis 也仍以该目录为准的首次迁移。先以 `docker inspect` 核对挂载来源。已迁入 JFS 的实例不能重复执行该迁移脚本。只调整 Redis 时使用上面的独立流程。
 
 1. 在隔离目录完成 Go 测试和新版本构建，先验证 JFS 的写入、权限与独立 Redis AOF 重启恢复。确认 JFS 元数据服务不依赖待迁移的 Redis，避免循环依赖。
 2. 执行 `python3 scripts/migrate-user-storage.py` 查看只读计划；无法唯一映射的空间、孤立文件、符号链接必须先处理，不能猜测归属。
 3. 暂停自动重载/同步，停止 app 等写入者，等待后台任务停止，再停止 Redis。保留旧启动配置和可执行文件，按迁移机制应用 PostgreSQL 138（SQLite 54）建表。
-4. 执行 `python3 scripts/migrate-user-storage.py --apply`。脚本先备份 PostgreSQL 和 Redis，复制文件并逐个检查 SHA256；既有不同内容的目标拒绝覆盖。源目录保留，不改数据库里的资源引用。
+4. 导出上述 `WEBNORA_SERVICE_STORAGE_ROOT` 后执行 `python3 scripts/migrate-user-storage.py --service-root "${WEBNORA_SERVICE_STORAGE_ROOT:?}" --apply`。脚本在服务根的 backups 下备份 PostgreSQL 和 Redis，复制文件并逐个检查 SHA256。既有不同内容的目标拒绝覆盖。源目录保留，不改数据库里的资源引用。
 5. 只为服务账号准备 `/runtime/bin`、`tmp`、`logs`、`home`、Go 缓存等必需写目录。不要把整个 JFS 或数据库目录改属主，不放宽用户私有目录权限。
 6. 用 Compose 启动 Redis 和 app，检查其实际挂载、账号、健康状态及迁移版本。除 `/health` 外，还须核对 `/api/v1/system/info` 的 `commit_id` 与目标提交一致，且 `db_migration_failed=false`；不能把仍在运行的旧二进制当作更新完成。没有挂载的目录必须报错，禁止自动创建本地同名根作兜底。
 7. 核对全部既有文件校验，验证原文下载、上传解析、图片、复制、导出、删除、检索、共享与撤权，并重启检查 Redis 持久化。验证前不清理旧源数据。

@@ -57,7 +57,8 @@ services:
       - "127.0.0.1:6379:6379"
     volumes:
       - type: bind
-        source: ${WEBNORA_SERVICE_STORAGE_ROOT:-/storage-root-jfs/harness-system/gcs-webnora}/redis
+        # AOF fsync must not depend on JuiceFS or its object store.
+        source: ${WEBNORA_SERVICE_STORAGE_ROOT:?Set WEBNORA_SERVICE_STORAGE_ROOT to the local Redis state root}/redis
         target: /data
         bind:
           create_host_path: false
