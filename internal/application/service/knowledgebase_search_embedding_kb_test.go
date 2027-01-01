@@ -108,7 +108,7 @@ type sharedQueryModelProbe struct {
 }
 
 func (p *sharedQueryModelProbe) GetEmbeddingModelForTenant(
-	ctx context.Context, id string, owner uint64,
+	ctx context.Context, _ string, owner uint64,
 ) (embedding.Embedder, error) {
 	p.owner = owner
 	p.modelContext = ctx

@@ -69,6 +69,7 @@ func governanceResult(c *gin.Context, data any, err error) {
 	}
 }
 
+// Policy reads the workspace policy when the governance module is enabled.
 func (h *ModelGovernanceHandler) Policy(c *gin.Context) {
 	tenant, ok := h.governanceTenant(c)
 	if !ok {
@@ -78,6 +79,7 @@ func (h *ModelGovernanceHandler) Policy(c *gin.Context) {
 	governanceResult(c, p, err)
 }
 
+// Save updates the policy for the active workspace.
 func (h *ModelGovernanceHandler) Save(c *gin.Context) {
 	tenant, ok := h.governanceTenant(c)
 	if !ok {
@@ -98,6 +100,7 @@ func (h *ModelGovernanceHandler) Save(c *gin.Context) {
 	governanceResult(c, saved, err)
 }
 
+// Usage reports activity within the authorized workspace.
 func (h *ModelGovernanceHandler) Usage(c *gin.Context) {
 	tenant, ok := h.governanceTenant(c)
 	if !ok {
@@ -112,6 +115,7 @@ func (h *ModelGovernanceHandler) Usage(c *gin.Context) {
 	governanceResult(c, report, err)
 }
 
+// Platform reports aggregate activity to system administrators.
 func (h *ModelGovernanceHandler) Platform(c *gin.Context) {
 	ctx := c.Request.Context()
 	if _, key := types.TenantAPIKeyScopeFromContext(ctx); key || !types.IsSystemAdminFromContext(ctx) {

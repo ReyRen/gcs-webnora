@@ -65,13 +65,15 @@ func reconcilePlatformSSO(dsn string, sqliteDB *sql.DB, m *migrate.Migrate) erro
 	}
 
 	var hasSSOColumn, hasIMIndex, hasPlatformTables bool
+	const platformTables = " ('platform_sso_identities','platform_sso_sessions'," +
+		"'platform_storage_bindings','user_model_reference_policy'))"
 	if sqlite {
 		err = tx.QueryRow("SELECT EXISTS (SELECT 1 FROM pragma_table_info('auth_tokens')"+
 			" WHERE name = 'platform_sso_session_id'),"+
 			" EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'index' AND tbl_name = 'im_channel_sessions'"+
 			" AND name = 'idx_channel_lookup' AND sql LIKE '%thread_id = %'),"+
 			" EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name IN"+
-			" ('platform_sso_identities','platform_sso_sessions','platform_storage_bindings','user_model_reference_policy'))").
+			platformTables).
 			Scan(&hasSSOColumn, &hasIMIndex, &hasPlatformTables)
 	} else {
 		err = tx.QueryRow("SELECT EXISTS (SELECT 1 FROM information_schema.columns"+
@@ -81,7 +83,7 @@ func reconcilePlatformSSO(dsn string, sqliteDB *sql.DB, m *migrate.Migrate) erro
 			" AND tablename = 'im_channel_sessions'"+
 			" AND indexname = 'idx_channel_lookup' AND indexdef LIKE '%thread_id%'),"+
 			" EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN"+
-			" ('platform_sso_identities','platform_sso_sessions','platform_storage_bindings','user_model_reference_policy'))").
+			platformTables).
 			Scan(&hasSSOColumn, &hasIMIndex, &hasPlatformTables)
 	}
 	if err != nil {

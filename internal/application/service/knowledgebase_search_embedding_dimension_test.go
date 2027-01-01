@@ -150,7 +150,8 @@ func TestSearchPipeline_GroupsByEmbeddingDimension(t *testing.T) {
 		PipelineRequest: types.PipelineRequest{SearchTargets: targets, EmbeddingTopK: 10},
 		PipelineState:   types.PipelineState{RewriteQuery: "a shared question"},
 	}
-	err := plugin.OnEvent(sharedDimensionQueryContext(kbSvc), types.CHUNK_SEARCH, chat, func() *chatpipeline.PluginError {
+	ctx := sharedDimensionQueryContext(kbSvc)
+	err := plugin.OnEvent(ctx, types.CHUNK_SEARCH, chat, func() *chatpipeline.PluginError {
 		return nil
 	})
 	require.Nil(t, err)

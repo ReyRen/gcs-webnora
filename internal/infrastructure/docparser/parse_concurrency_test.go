@@ -202,7 +202,8 @@ func TestParseGateUsesEffectiveEndpoint(t *testing.T) {
 		t.Run(engine, func(t *testing.T) {
 			gate := func(url string) *gatedParseReader {
 				t.Helper()
-				reader, err := NewReader(t.Context(), engine, "pdf", false, ReaderDeps{Overrides: map[string]string{key: url}})
+				deps := ReaderDeps{Overrides: map[string]string{key: url}}
+				reader, err := NewReader(t.Context(), engine, "pdf", false, deps)
 				if err != nil {
 					t.Fatal(err)
 				}
