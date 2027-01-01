@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -69,7 +68,7 @@ func TestSafeLarkWSClientConnectsAndClosesCleanlyWhenWhitelisted(t *testing.T) {
 	t.Cleanup(utils.ResetSSRFWhitelistForTest)
 
 	upgrader := ws.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
-	var wsConnected atomic.Bool
+	wsConnected := make(chan struct{}, 1)
 	var srv *httptest.Server
 	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == larkws.GenEndpointUri {
@@ -93,7 +92,7 @@ func TestSafeLarkWSClientConnectsAndClosesCleanlyWhenWhitelisted(t *testing.T) {
 		if err != nil {
 			return
 		}
-		wsConnected.Store(true)
+		wsConnected <- struct{}{}
 		defer func() { _ = conn.Close() }()
 		for {
 			if _, _, err := conn.ReadMessage(); err != nil {
@@ -112,8 +111,12 @@ func TestSafeLarkWSClientConnectsAndClosesCleanlyWhenWhitelisted(t *testing.T) {
 	if err := cli.connect(ctx); err != nil {
 		t.Fatalf("connect() failed: %v", err)
 	}
-	if !wsConnected.Load() {
+	defer cli.Close()
+	// Upgrade writes the handshake before returning to the handler. The
+	// client can finish dialing before the handler runs again.
+	select {
+	case <-wsConnected:
+	case <-ctx.Done():
 		t.Fatal("expected WebSocket server to receive handshake")
 	}
-	cli.Close()
 }
