@@ -4,6 +4,7 @@ import (
 	"context"
 	"sort"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -16,12 +17,12 @@ type userModelScope struct {
 }
 
 type userModelCatalogService struct {
-	models           interfaces.ModelRepository
-	bindings         interfaces.UserModelCatalogRepository
-	members          interfaces.TenantMemberRepository
-	users            interfaces.UserRepository
-	tenants          interfaces.TenantService
-	allowCrossTenant bool
+	models   interfaces.ModelRepository
+	bindings interfaces.UserModelCatalogRepository
+	members  interfaces.TenantMemberRepository
+	users    interfaces.UserRepository
+	tenants  interfaces.TenantService
+	cfg      *config.Config
 }
 
 // NewUserModelCatalogService provides the user's model directory without changing
@@ -36,7 +37,7 @@ func NewUserModelCatalogService(
 ) interfaces.UserModelCatalogService {
 	return &userModelCatalogService{
 		models: models, bindings: bindings, members: members, users: users, tenants: tenants,
-		allowCrossTenant: cfg.Tenant != nil && cfg.Tenant.EnableCrossTenantAccess,
+		cfg: cfg,
 	}
 }
 
@@ -65,7 +66,7 @@ func (s *userModelCatalogService) userScopes(ctx context.Context) (*types.User, 
 			roles[member.TenantID] = member.Role
 		}
 	}
-	if user.CanAccessAllTenants && s.allowCrossTenant {
+	if access.IsCrossTenantSuperuserUser(user, s.cfg) {
 		tenants, err := s.tenants.ListAllTenants(ctx)
 		if err != nil {
 			return nil, nil, err

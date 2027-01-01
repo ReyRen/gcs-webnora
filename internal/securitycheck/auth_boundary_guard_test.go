@@ -168,14 +168,18 @@ func TestNoAuthAPIManifestLocked(t *testing.T) {
 		"/api/v1/auth/invitations/lookup": {"POST"},
 		"/api/v1/auth/register-by-invite": {"POST"},
 		"/api/v1/auth/config":             {"GET"},
-		"/api/v1/auth/oidc/config":        {"GET"},
-		"/api/v1/auth/oidc/url":           {"GET"},
-		"/api/v1/auth/oidc/start":         {"GET"},
-		"/api/v1/auth/oidc/callback":      {"GET"},
-		"/api/v1/mcp-oauth/callback":      {"GET"},
-		"/api/v1/mcp-oauth/pair":          {"GET", "POST"},
-		"/api/v1/auth/refresh":            {"POST"},
-		"/api/v1/files/presigned":         {"GET", "HEAD"},
+		// Public bootstrap returns only client metadata. Exchange is rate-limited
+		// and verifies the ticket online before checking client, subject and expiry.
+		"/api/v1/auth/platform-sso/config":   {"GET"},
+		"/api/v1/auth/platform-sso/exchange": {"POST"},
+		"/api/v1/auth/oidc/config":           {"GET"},
+		"/api/v1/auth/oidc/url":              {"GET"},
+		"/api/v1/auth/oidc/start":            {"GET"},
+		"/api/v1/auth/oidc/callback":         {"GET"},
+		"/api/v1/mcp-oauth/callback":         {"GET"},
+		"/api/v1/mcp-oauth/pair":             {"GET", "POST"},
+		"/api/v1/auth/refresh":               {"POST"},
+		"/api/v1/files/presigned":            {"GET", "HEAD"},
 	}
 
 	for route, gotMethods := range found {
